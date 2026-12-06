@@ -22,17 +22,10 @@ def extract_lines_from_ssml(ssml: str) -> list[str]:
 async def synth_line(text: str, voice: str):
     communicate = edge_tts.Communicate(text, voice)
     audio_buf = bytearray()
-    boundaries = []
     async for chunk in communicate.stream():
         if chunk["type"] == "audio":
             audio_buf.extend(chunk["data"])
-        elif chunk["type"] == "WordBoundary":
-            boundaries.append({
-                "offsetMs": round(chunk["offset"] / 10000),
-                "durationMs": round(chunk["duration"] / 10000),
-                "text": chunk["text"],
-            })
-    return bytes(audio_buf), boundaries
+    return bytes(audio_buf)
 
 @app.get("/")
 async def health():
@@ -50,18 +43,11 @@ async def synthesize(req: TtsRequest, x_m4u_secret: str = Header(default="")):
         raise HTTPException(status_code=400, detail="No text lines found")
 
     try:
-        results = await asyncio.gather(*(synth_line(line, req.voice) for line in lines))
+        clips = await asyncio.gather(*(synth_line(line, req.voice) for line in lines))
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-    merged_mp3 = bytearray()
-    all_boundaries = []
-    for audio_bytes, words in results:
-        merged_mp3.extend(audio_bytes)
-        all_boundaries.extend(words)
-
     return {
-        "audioBase64": base64.b64encode(bytes(merged_mp3)).decode("ascii"),
-        "wordBoundaries": all_boundaries,
-        "lineCount": len(results),
+        "clipsBase64": [base64.b64encode(c).decode("ascii") for c in clips],
+        "lineCount": len(clips),
     }
